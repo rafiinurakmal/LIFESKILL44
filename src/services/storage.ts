@@ -14,6 +14,46 @@ const REPORTS_KEY = 'alazhar_lifeskill_reports_v3';
 const CURRENT_USER_KEY = 'alazhar_lifeskill_current_user_v3';
 const IS_LOGGED_IN_KEY = 'alazhar_lifeskill_is_logged_in_v3';
 
+/**
+ * Clean up legacy storage keys (v1, v2) to free up browser quota
+ */
+function cleanupStorage(): void {
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('alazhar_') && !k.endsWith('_v3')) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach(k => localStorage.removeItem(k));
+  } catch {
+    // ignore
+  }
+}
+
+// Run cleanup immediately on load
+cleanupStorage();
+
+/**
+ * Safe wrapper for localStorage.setItem that catches QuotaExceededError
+ */
+function safeSetItem(key: string, value: string): boolean {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err) {
+    console.warn(`[Storage] Failed to setItem for key "${key}":`, err);
+    try {
+      cleanupStorage();
+      localStorage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 export function getIsLoggedIn(): boolean {
   try {
     return localStorage.getItem(IS_LOGGED_IN_KEY) === 'true';
@@ -23,26 +63,18 @@ export function getIsLoggedIn(): boolean {
 }
 
 export function setIsLoggedIn(loggedIn: boolean): void {
-  try {
-    localStorage.setItem(IS_LOGGED_IN_KEY, loggedIn ? 'true' : 'false');
-  } catch {
-    // ignore
-  }
+  safeSetItem(IS_LOGGED_IN_KEY, loggedIn ? 'true' : 'false');
 }
 
 export function logoutUser(): void {
-  try {
-    localStorage.setItem(IS_LOGGED_IN_KEY, 'false');
-  } catch {
-    // ignore
-  }
+  safeSetItem(IS_LOGGED_IN_KEY, 'false');
 }
 
 export function getUsers(): User[] {
   try {
     const data = localStorage.getItem(USERS_KEY);
     if (!data) {
-      localStorage.setItem(USERS_KEY, JSON.stringify(INITIAL_USERS));
+      safeSetItem(USERS_KEY, JSON.stringify(INITIAL_USERS));
       return INITIAL_USERS;
     }
     const parsed: User[] = JSON.parse(data);
@@ -71,7 +103,7 @@ export function getUsers(): User[] {
 }
 
 export function saveUsers(users: User[]): void {
-  localStorage.setItem(USERS_KEY, JSON.stringify(users));
+  safeSetItem(USERS_KEY, JSON.stringify(users));
   saveUsersBatchToFirestore(users);
 }
 
@@ -80,7 +112,7 @@ export function addUser(newUser: User): User[] {
   // Filter out any duplicate with same ID or Email
   const filtered = current.filter(u => u.id !== newUser.id && u.email.toLowerCase() !== newUser.email.toLowerCase());
   const updated = [...filtered, newUser];
-  localStorage.setItem(USERS_KEY, JSON.stringify(updated));
+  safeSetItem(USERS_KEY, JSON.stringify(updated));
   saveUserToFirestore(newUser);
   return updated;
 }
@@ -123,14 +155,14 @@ export function addUsersBatch(newUsers: User[]): { updatedUsers: User[]; addedCo
   });
 
   const updatedUsers = Array.from(userMap.values());
-  localStorage.setItem(USERS_KEY, JSON.stringify(updatedUsers));
+  safeSetItem(USERS_KEY, JSON.stringify(updatedUsers));
   saveUsersBatchToFirestore(changedUsers);
   return { updatedUsers, addedCount, updatedCount };
 }
 
 export function deleteUser(userId: string): void {
   const users = getUsers().filter(u => u.id !== userId);
-  localStorage.setItem(USERS_KEY, JSON.stringify(users));
+  safeSetItem(USERS_KEY, JSON.stringify(users));
   deleteUserFromFirestore(userId);
 }
 
@@ -148,12 +180,12 @@ export function getCurrentUser(): User {
   }
   const users = getUsers();
   const defaultUser = users.find(u => u.role === 'admin') || users[0] || INITIAL_USERS[0];
-  localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(defaultUser));
+  safeSetItem(CURRENT_USER_KEY, JSON.stringify(defaultUser));
   return defaultUser;
 }
 
 export function setCurrentUser(user: User): void {
-  localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
+  safeSetItem(CURRENT_USER_KEY, JSON.stringify(user));
 }
 
 export function updateUserProfile(updatedUser: User): User {
@@ -169,7 +201,7 @@ export function getReports(): Report[] {
   try {
     const data = localStorage.getItem(REPORTS_KEY);
     if (!data) {
-      localStorage.setItem(REPORTS_KEY, JSON.stringify(INITIAL_REPORTS));
+      safeSetItem(REPORTS_KEY, JSON.stringify(INITIAL_REPORTS));
       return INITIAL_REPORTS;
     }
     return JSON.parse(data);
@@ -179,7 +211,59 @@ export function getReports(): Report[] {
 }
 
 export function saveReports(reports: Report[]): void {
-  localStorage.setItem(REPORTS_KEY, JSON.stringify(reports));
+  if (!reports) return;
+
+  // 1. First attempt: Try saving with full reports
+  try {
+    localStorage.setItem(REPORTS_KEY, JSON.stringify(reports));
+    return;
+  } catch (err) {
+    console.warn('[Storage] Quota exceeded on full reports cache, compressing cache...', err);
+  }
+
+  // 2. Second attempt: Keep photos ONLY for the 5 most recent reports, strip photos for older reports
+  try {
+    const lightweightReports = reports.map((r, idx) => {
+      if (idx < 5 && r.photos && r.photos.length > 0) {
+        return {
+          ...r,
+          photos: [r.photos[0]]
+        };
+      }
+      return {
+        ...r,
+        photos: []
+      };
+    });
+    localStorage.setItem(REPORTS_KEY, JSON.stringify(lightweightReports));
+    return;
+  } catch (err2) {
+    console.warn('[Storage] Quota still exceeded with 5 photos, falling back to text-only cache...', err2);
+  }
+
+  // 3. Third attempt: Strip ALL photos from localStorage cache
+  // (Full photos remain intact in Firestore and in React memory state!)
+  try {
+    const textOnlyReports = reports.map(r => ({
+      ...r,
+      photos: []
+    }));
+    localStorage.setItem(REPORTS_KEY, JSON.stringify(textOnlyReports));
+    return;
+  } catch (err3) {
+    console.warn('[Storage] Quota exceeded even for text-only reports, keeping only latest 20 reports...', err3);
+  }
+
+  // 4. Fourth attempt: Keep only latest 20 text-only reports
+  try {
+    const minimalReports = reports.slice(0, 20).map(r => ({
+      ...r,
+      photos: []
+    }));
+    localStorage.setItem(REPORTS_KEY, JSON.stringify(minimalReports));
+  } catch (finalErr) {
+    console.error('[Storage] Unable to write to localStorage. App will run safely in-memory.', finalErr);
+  }
 }
 
 export function addReport(newReport: Report): Report[] {
@@ -209,8 +293,8 @@ export function deleteReport(id: string): Report[] {
 }
 
 export function resetToDefaults(): void {
-  localStorage.setItem(USERS_KEY, JSON.stringify(INITIAL_USERS));
-  localStorage.setItem(REPORTS_KEY, JSON.stringify(INITIAL_REPORTS));
-  localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(INITIAL_USERS[0]));
+  safeSetItem(USERS_KEY, JSON.stringify(INITIAL_USERS));
+  safeSetItem(REPORTS_KEY, JSON.stringify(INITIAL_REPORTS));
+  safeSetItem(CURRENT_USER_KEY, JSON.stringify(INITIAL_USERS[0]));
 }
 
