@@ -26,27 +26,23 @@ const USERS_COLLECTION = 'users';
 const REPORTS_COLLECTION = 'reports';
 
 /**
- * Seed initial data if database is brand new
+ * Seed initial data if database is brand new (safely guarded)
  */
+let isSeeding = false;
 export async function seedInitialDataIfNeeded() {
+  if (isSeeding) return;
+  isSeeding = true;
   try {
     const usersSnap = await getDocs(collection(db, USERS_COLLECTION));
     if (usersSnap.empty) {
-      console.log('Seeding initial users to Firestore...');
       for (const user of INITIAL_USERS) {
         await setDoc(doc(db, USERS_COLLECTION, user.id), user);
       }
     }
-
-    const reportsSnap = await getDocs(collection(db, REPORTS_COLLECTION));
-    if (reportsSnap.empty) {
-      console.log('Seeding initial reports to Firestore...');
-      for (const report of INITIAL_REPORTS) {
-        await setDoc(doc(db, REPORTS_COLLECTION, report.id), report);
-      }
-    }
   } catch (err) {
-    console.error('Error seeding initial Firestore data:', err);
+    console.warn('Firestore initial check bypassed (offline/quota):', err);
+  } finally {
+    isSeeding = false;
   }
 }
 
