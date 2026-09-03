@@ -95,25 +95,19 @@ export const ReportForm: React.FC<ReportFormProps> = ({
 
   const processAndCompressImage = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
-      const MAX_BYTES = 300 * 1024; // 300 KB limit
+      const MAX_BYTES = 120 * 1024; // 120 KB limit per image (very lightweight & ultra fast Firestore sync)
       const originalSizeKb = Math.round(file.size / 1024);
 
       const reader = new FileReader();
       reader.onerror = reject;
       reader.onload = (e) => {
         const initialDataUrl = e.target?.result as string;
-        const initialBinarySize = Math.round((initialDataUrl.length * 3) / 4);
 
-        if (file.size <= MAX_BYTES && initialBinarySize <= MAX_BYTES) {
-          resolve(initialDataUrl);
-          return;
-        }
-
-        // Image exceeds 300 KB -> Compress automatically via Canvas
+        // Automatically resize and optimize via HTML5 Canvas
         const img = new Image();
         img.onerror = reject;
         img.onload = () => {
-          let maxDim = 1200;
+          let maxDim = 800; // Optimal for web and PDF reports
           let width = img.width;
           let height = img.height;
 
@@ -137,43 +131,42 @@ export const ReportForm: React.FC<ReportFormProps> = ({
             return;
           }
 
+          // Smooth rendering
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
           ctx.drawImage(img, 0, 0, width, height);
 
-          let quality = 0.85;
+          let quality = 0.75;
           let resultDataUrl = canvas.toDataURL('image/jpeg', quality);
           let resultSize = Math.round((resultDataUrl.length * 3) / 4);
 
-          while (resultSize > MAX_BYTES && quality > 0.15) {
+          while (resultSize > MAX_BYTES && quality > 0.3) {
             quality -= 0.10;
             resultDataUrl = canvas.toDataURL('image/jpeg', quality);
             resultSize = Math.round((resultDataUrl.length * 3) / 4);
           }
 
           if (resultSize > MAX_BYTES) {
-            maxDim = 800;
+            maxDim = 600;
             let w2 = img.width > maxDim ? maxDim : img.width;
             let h2 = Math.round((img.height * w2) / img.width);
             canvas.width = w2;
             canvas.height = h2;
             ctx.drawImage(img, 0, 0, w2, h2);
 
-            quality = 0.70;
+            quality = 0.65;
             resultDataUrl = canvas.toDataURL('image/jpeg', quality);
             resultSize = Math.round((resultDataUrl.length * 3) / 4);
-
-            while (resultSize > MAX_BYTES && quality > 0.15) {
-              quality -= 0.10;
-              resultDataUrl = canvas.toDataURL('image/jpeg', quality);
-              resultSize = Math.round((resultDataUrl.length * 3) / 4);
-            }
           }
 
           const finalSizeKb = Math.round(resultSize / 1024);
-          onShowToast(
-            'Foto Otomatis Dikompres (< 300 KB)',
-            `Ukuran foto "${file.name}" (${originalSizeKb} KB) melebih 300 KB, telah otomatis dikompres menjadi ${finalSizeKb} KB.`,
-            'info'
-          );
+          if (originalSizeKb > finalSizeKb) {
+            onShowToast(
+              'Foto Dioptimasi Ringan',
+              `Ukuran foto (${originalSizeKb} KB) dioptimasi menjadi ${finalSizeKb} KB untuk pengiriman super cepat.`,
+              'info'
+            );
+          }
 
           resolve(resultDataUrl);
         };
