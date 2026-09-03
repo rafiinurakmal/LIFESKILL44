@@ -49,7 +49,11 @@ export default function App() {
     const unsubscribeUsers = subscribeToUsers((realtimeUsers) => {
       if (realtimeUsers) {
         setUsers(realtimeUsers);
-        localStorage.setItem('alazhar_lifeskill_users_v3', JSON.stringify(realtimeUsers));
+        try {
+          localStorage.setItem('alazhar_lifeskill_users_v3', JSON.stringify(realtimeUsers));
+        } catch (err) {
+          console.warn('[Storage] Failed to cache users in localStorage:', err);
+        }
       }
     });
 
@@ -186,6 +190,7 @@ export default function App() {
     return (
       <>
         <LoginPage
+          users={users}
           onLoginSuccess={handleLoginSuccess}
           onShowToast={showToast}
         />
