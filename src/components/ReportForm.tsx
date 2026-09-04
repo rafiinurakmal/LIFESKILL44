@@ -72,11 +72,11 @@ export const ReportForm: React.FC<ReportFormProps> = ({
     if (!e.target.files || e.target.files.length === 0) return;
     const files = Array.from(e.target.files) as File[];
 
-    if (photos.length + files.length > 3) {
-      onShowToast('Batas Foto Terlampaui', 'Maksimal 3 foto dokumentasi per laporan.', 'error');
+    if (photos.length + files.length > 2) {
+      onShowToast('Batas Foto Terlampaui', 'Maksimal 2 foto dokumentasi per laporan.', 'error');
     }
 
-    const availableSlots = 3 - photos.length;
+    const availableSlots = 2 - photos.length;
     const filesToProcess = files.slice(0, availableSlots);
 
     const newPhotoDataUrls: string[] = [];
@@ -454,20 +454,20 @@ export const ReportForm: React.FC<ReportFormProps> = ({
             <div className="flex items-center justify-between">
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Dokumentasi Foto Kegiatan (Maksimal 3 Foto)
+                  Dokumentasi Foto Kegiatan (Maksimal 2 Foto)
                 </label>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Unggah foto proses atau hasil karya kegiatan.
                 </p>
               </div>
               <span className="text-xs font-semibold px-2.5 py-1 bg-slate-200 text-slate-700 rounded-lg">
-                {photos.length} / 3 Foto
+                {photos.length} / 2 Foto
               </span>
             </div>
 
             {/* Photo Previews Grid */}
             {photos.length > 0 && (
-              <div className="grid grid-cols-3 sm:grid-cols-3 gap-3 pt-2">
+              <div className="grid grid-cols-2 gap-3 pt-2">
                 {photos.map((url, i) => (
                   <div key={i} className="relative aspect-video rounded-xl overflow-hidden border border-slate-300 group shadow-sm">
                     <img src={url} alt={`Preview ${i + 1}`} className="w-full h-full object-cover" />
@@ -485,14 +485,14 @@ export const ReportForm: React.FC<ReportFormProps> = ({
             )}
 
             {/* Upload Trigger Input */}
-            {photos.length < 3 && (
+            {photos.length < 2 && (
               <label className="flex flex-col items-center justify-center p-5 border-2 border-dashed border-slate-300 hover:border-[#be185d] rounded-xl bg-white hover:bg-pink-50/50 cursor-pointer transition-all group">
                 <ImagePlus className="w-8 h-8 text-slate-400 group-hover:text-[#be185d] transition-colors" />
                 <span className="text-xs font-semibold text-slate-700 mt-2 group-hover:text-[#be185d]">
                   Klik untuk unggah foto kegiatan
                 </span>
                 <span className="text-[11px] text-slate-400 mt-0.5">
-                  Format JPG, PNG, WEBP (File &gt; 300 KB otomatis dikompres ke maks 300 KB)
+                  Format JPG, PNG, WEBP (Otomatis dioptimasi super ringan &lt; 120 KB)
                 </span>
                 <input
                   type="file"
