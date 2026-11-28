@@ -26,27 +26,23 @@ const USERS_COLLECTION = 'users';
 const REPORTS_COLLECTION = 'reports';
 
 /**
- * Seed initial data if database is brand new
+ * Seed initial data if database is brand new (safely guarded)
  */
+let isSeeding = false;
 export async function seedInitialDataIfNeeded() {
+  if (isSeeding) return;
+  isSeeding = true;
   try {
     const usersSnap = await getDocs(collection(db, USERS_COLLECTION));
     if (usersSnap.empty) {
-      console.log('Seeding initial users to Firestore...');
       for (const user of INITIAL_USERS) {
         await setDoc(doc(db, USERS_COLLECTION, user.id), user);
       }
     }
-
-    const reportsSnap = await getDocs(collection(db, REPORTS_COLLECTION));
-    if (reportsSnap.empty) {
-      console.log('Seeding initial reports to Firestore...');
-      for (const report of INITIAL_REPORTS) {
-        await setDoc(doc(db, REPORTS_COLLECTION, report.id), report);
-      }
-    }
   } catch (err) {
-    console.error('Error seeding initial Firestore data:', err);
+    console.warn('Firestore initial check bypassed (offline/quota):', err);
+  } finally {
+    isSeeding = false;
   }
 }
 
@@ -200,3 +196,30 @@ export async function deleteReportFromFirestore(reportId: string) {
     console.error('Error deleting report from Firestore:', err);
   }
 }
+
+/**
+ * Fetch all users and reports directly from Firestore (with full photos & fields) for backup or migration
+ */
+export async function fetchAllFirestoreDataForMigration(): Promise<{ users: User[]; reports: Report[] }> {
+  const [usersSnap, reportsSnap] = await Promise.all([
+    getDocs(collection(db, USERS_COLLECTION)),
+    getDocs(collection(db, REPORTS_COLLECTION))
+  ]);
+
+  const users: User[] = [];
+  usersSnap.forEach((docSnap) => {
+    users.push(docSnap.data() as User);
+  });
+
+  const reports: Report[] = [];
+  reportsSnap.forEach((docSnap) => {
+    reports.push(docSnap.data() as Report);
+  });
+
+  reports.sort(
+    (a, b) => new Date(b.createdAt || b.date).getTime() - new Date(a.createdAt || a.date).getTime()
+  );
+
+  return { users, reports };
+}
+
