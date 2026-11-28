@@ -196,3 +196,30 @@ export async function deleteReportFromFirestore(reportId: string) {
     console.error('Error deleting report from Firestore:', err);
   }
 }
+
+/**
+ * Fetch all users and reports directly from Firestore (with full photos & fields) for backup or migration
+ */
+export async function fetchAllFirestoreDataForMigration(): Promise<{ users: User[]; reports: Report[] }> {
+  const [usersSnap, reportsSnap] = await Promise.all([
+    getDocs(collection(db, USERS_COLLECTION)),
+    getDocs(collection(db, REPORTS_COLLECTION))
+  ]);
+
+  const users: User[] = [];
+  usersSnap.forEach((docSnap) => {
+    users.push(docSnap.data() as User);
+  });
+
+  const reports: Report[] = [];
+  reportsSnap.forEach((docSnap) => {
+    reports.push(docSnap.data() as Report);
+  });
+
+  reports.sort(
+    (a, b) => new Date(b.createdAt || b.date).getTime() - new Date(a.createdAt || a.date).getTime()
+  );
+
+  return { users, reports };
+}
+
