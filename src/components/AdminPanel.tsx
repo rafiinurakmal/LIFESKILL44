@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { User, UserRole, UserStatus } from '../types';
-import { getUsers, saveUsers, deleteUser, addUser } from '../services/storage';
+import { User, UserRole, UserStatus, Report } from '../types';
+import { getUsers, saveUsers, deleteUser, addUser, getReports } from '../services/storage';
+import { fetchAllFirestoreDataForMigration } from '../lib/firebase';
+import { isSupabaseConfigured, migrateDataToSupabase } from '../lib/supabase';
 import { ImportUsersModal } from './ImportUsersModal';
 import {
   ShieldCheck,
@@ -18,16 +20,21 @@ import {
   AlertTriangle,
   RefreshCw,
   Sparkles,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Database,
+  Download,
+  ArrowRightLeft,
+  Loader2
 } from 'lucide-react';
 
 interface AdminPanelProps {
   currentUser: User;
   users?: User[];
+  reports?: Report[];
   onShowToast: (title: string, msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-export const AdminPanel: React.FC<AdminPanelProps> = ({ currentUser, users: propsUsers, onShowToast }) => {
+export const AdminPanel: React.FC<AdminPanelProps> = ({ currentUser, users: propsUsers, reports: propsReports, onShowToast }) => {
   const [users, setUsers] = useState<User[]>(propsUsers && propsUsers.length > 0 ? propsUsers : getUsers());
 
   useEffect(() => {
@@ -55,6 +62,105 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentUser, users: prop
   const [addClass, setAddClass] = useState('');
   const [addNisNip, setAddNisNip] = useState('');
   const [addPassword, setAddPassword] = useState('');
+
+  // Migration Modal & Progress State
+  const [showMigrationModal, setShowMigrationModal] = useState(false);
+  const [isMigrating, setIsMigrating] = useState(false);
+  const [isBackingUp, setIsBackingUp] = useState(false);
+  const [migrationProgress, setMigrationProgress] = useState('');
+
+  const handleBackupJson = async () => {
+    setIsBackingUp(true);
+    try {
+      let sourceUsers = users;
+      let sourceReports = propsReports && propsReports.length > 0 ? propsReports : getReports();
+
+      try {
+        const freshData = await fetchAllFirestoreDataForMigration();
+        if (freshData.users.length > 0) sourceUsers = freshData.users;
+        if (freshData.reports.length > 0) sourceReports = freshData.reports;
+      } catch {
+        // Fallback to currently synced in-memory data if Firestore is unreachable
+      }
+
+      const backupPayload = {
+        exportedAt: new Date().toISOString(),
+        source: 'firebase-firestore',
+        usersCount: sourceUsers.length,
+        reportsCount: sourceReports.length,
+        users: sourceUsers,
+        reports: sourceReports
+      };
+
+      const blob = new Blob([JSON.stringify(backupPayload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `backup_lifeskill_smpia44_${dateStamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      onShowToast(
+        'Backup Data Berhasil',
+        `${sourceUsers.length} akun dan ${sourceReports.length} laporan berhasil diunduh ke file JSON.`,
+        'success'
+      );
+    } catch (err: any) {
+      onShowToast('Backup Gagal', err?.message || 'Gagal mengunduh file cadangan data.', 'error');
+    } finally {
+      setIsBackingUp(false);
+    }
+  };
+
+  const handleRunSupabaseMigration = async () => {
+    if (!isSupabaseConfigured()) {
+      onShowToast(
+        'Supabase Belum Terhubung',
+        'Isi VITE_SUPABASE_URL dan VITE_SUPABASE_ANON_KEY di Environment Variables Cloudflare Pages terlebih dahulu.',
+        'error'
+      );
+      return;
+    }
+
+    setIsMigrating(true);
+    setMigrationProgress('Mengambil data lengkap dari Firebase Firestore...');
+
+    try {
+      let sourceUsers = users;
+      let sourceReports = propsReports && propsReports.length > 0 ? propsReports : getReports();
+
+      try {
+        const freshData = await fetchAllFirestoreDataForMigration();
+        if (freshData.users.length > 0) sourceUsers = freshData.users;
+        if (freshData.reports.length > 0) sourceReports = freshData.reports;
+      } catch (err) {
+        console.warn('Firestore direct fetch failed during migration, using active synced data:', err);
+      }
+
+      const result = await migrateDataToSupabase(sourceUsers, sourceReports, (msg) => {
+        setMigrationProgress(msg);
+      });
+
+      onShowToast(
+        'Migrasi ke Supabase Berhasil',
+        `${result.usersMigrated} akun dan ${result.reportsMigrated} laporan (beserta foto) berhasil disalin utuh ke Supabase.`,
+        'success'
+      );
+      setShowMigrationModal(false);
+    } catch (err: any) {
+      onShowToast(
+        'Migrasi Gagal',
+        err?.message || 'Terjadi kendala saat menyalin data ke Supabase.',
+        'error'
+      );
+    } finally {
+      setIsMigrating(false);
+      setMigrationProgress('');
+    }
+  };
 
   const refreshUsers = () => {
     const updated = getUsers();
@@ -245,6 +351,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentUser, users: prop
 
           <div className="flex flex-wrap gap-2.5">
             <button
+              onClick={() => setShowMigrationModal(true)}
+              className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer"
+            >
+              <Database className="w-4 h-4 text-sky-100" />
+              <span>Migrasi ke Supabase</span>
+            </button>
+            <button
               onClick={() => setShowImportModal(true)}
               className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer"
             >
@@ -416,7 +529,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentUser, users: prop
 
         <div className="bg-white p-4 rounded-2xl border border-blue-200 bg-blue-50/30 shadow-sm">
           <div className="flex items-center justify-between text-blue-800 mb-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider">Murid dan Guru</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider">Murid vs Guru</span>
             <GraduationCap className="w-4 h-4 text-blue-600" />
           </div>
           <div className="text-lg font-black text-blue-900">{studentCount} Murid / {teacherCount} Guru</div>
@@ -782,6 +895,73 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ currentUser, users: prop
           </div>
         </div>
       )}
+      {/* Modal Migrasi Firebase ke Supabase & Backup */}
+      {showMigrationModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 border border-slate-200 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="p-3 bg-sky-100 rounded-xl">
+                <Database className="w-6 h-6 text-sky-600" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Migrasi Firebase ke Supabase</h3>
+                <p className="text-xs text-slate-500">
+                  Salin seluruh akun pengguna & laporan murid secara utuh tanpa menghapus data Firebase.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 space-y-2 leading-relaxed">
+              <p className="font-semibold text-slate-900">Urutan langkah migrasi:</p>
+              <ol className="list-decimal pl-4 space-y-1">
+                <li>Buat proyek di <strong>supabase.com</strong> dan jalankan file <code className="px-1 py-0.5 bg-slate-200 rounded">supabase-schema.sql</code> di menu SQL Editor.</li>
+                <li>Masukkan <strong>VITE_SUPABASE_URL</strong> dan <strong>VITE_SUPABASE_ANON_KEY</strong> di Environment Variables Cloudflare Pages lalu redeploy.</li>
+                <li>Klik tombol <strong>Mulai Migrasi Sekarang</strong> di bawah saat kuota Firebase sedang aktif.</li>
+              </ol>
+            </div>
+
+            {migrationProgress && (
+              <div className="p-3 bg-sky-50 border border-sky-200 rounded-xl text-xs text-sky-900 font-semibold flex items-center gap-2">
+                <Loader2 className="w-4 h-4 text-sky-600 animate-spin shrink-0" />
+                <span>{migrationProgress}</span>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isBackingUp || isMigrating}
+                onClick={handleBackupJson}
+                className="px-3.5 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                {isBackingUp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                <span>Unduh Backup (.json)</span>
+              </button>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={isMigrating}
+                  onClick={() => setShowMigrationModal(false)}
+                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  disabled={isMigrating || isBackingUp}
+                  onClick={handleRunSupabaseMigration}
+                  className="px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs rounded-xl shadow-sm transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isMigrating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowRightLeft className="w-3.5 h-3.5" />}
+                  <span>{isMigrating ? 'Memigrasi...' : 'Mulai Migrasi Sekarang'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Import Users CSV Modal */}
       <ImportUsersModal
         isOpen={showImportModal}
