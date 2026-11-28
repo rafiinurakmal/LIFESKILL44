@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect } from 'react';
 import { User, UserRole, UserStatus, Report } from '../types';
 import { getUsers, saveUsers, deleteUser, addUser, getReports } from '../services/storage';
 import { fetchAllFirestoreDataForMigration } from '../lib/firebase';
