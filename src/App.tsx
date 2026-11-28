@@ -217,6 +217,7 @@ export default function App() {
           <AdminPanel
             currentUser={currentUser}
             users={users}
+            reports={reports}
             onShowToast={showToast}
           />
         )}
